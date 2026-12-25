@@ -11,6 +11,7 @@
  * @var bool   $has_stored_secret
  * @var bool   $premium_active
  * @var int    $failed_count
+ * @var int    $resendable_count
  * @var string $field_allowlist
  * @var string $project_url
  * @var string $author_url
@@ -290,13 +291,28 @@ if (!defined('ABSPATH')) {
                                     );
                                     ?>
                                 </strong>
-                                <?php esc_html_e('Fix the receiver, then resend them, up to 50 per click. Each is sent again with its original delivery id and its original payload: a receiver that deduplicates by id can skip ones it already stored (the bundled Apps Script only remembers ids for 6 hours), and an older resend can overwrite newer profile data at a receiver that updates records in place.', 'webhookarm'); ?>
+                                <?php esc_html_e('Only deliveries for the current URL whose retry delay has elapsed can be resent, up to 50 per click. Each is sent again with its original delivery id and its original payload: a receiver that deduplicates by id can skip ones it already stored (the bundled Apps Script only remembers ids for 6 hours), and an older resend can overwrite newer profile data at a receiver that updates records in place.', 'webhookarm'); ?>
                             </p>
-                            <p>
-                                <button type="submit" form="webhookarm-resend-form" class="button button-primary">
-                                    <?php esc_html_e('Resend failed deliveries', 'webhookarm'); ?>
-                                </button>
-                            </p>
+                            <?php if ($failed_count > $resendable_count) : ?>
+                                <p class="webhookarm-note">
+                                    <?php
+                                    printf(
+                                        esc_html(
+                                            /* translators: %d: Number of kept failed deliveries that cannot be resent. */
+                                            _n('%d of them cannot be resent: it was kept for a different webhook URL, or by a version that did not record the destination. It is removed when it expires.', '%d of them cannot be resent: they were kept for a different webhook URL, or by a version that did not record the destination. They are removed when they expire.', $failed_count - $resendable_count, 'webhookarm')
+                                        ),
+                                        (int) ($failed_count - $resendable_count)
+                                    );
+                                    ?>
+                                </p>
+                            <?php endif; ?>
+                            <?php if ($resendable_count > 0) : ?>
+                                <p>
+                                    <button type="submit" form="webhookarm-resend-form" class="button button-primary">
+                                        <?php esc_html_e('Resend failed deliveries', 'webhookarm'); ?>
+                                    </button>
+                                </p>
+                            <?php endif; ?>
                         <?php endif; ?>
                         <p>
                             <button type="submit" form="webhookarm-test-form" class="button button-secondary">

@@ -1,7 +1,7 @@
 # WebHookARM
 
 WordPress plugin. Sends ARMember profile updates to a signed JSON webhook.
-Requires PHP 8.0+, WordPress 7.0+. No Composer, no build step for the PHP itself.
+Requires PHP 8.4+, WordPress 7.2+. No Composer, no build step for the PHP itself.
 
 ## Verify changes
 
@@ -11,15 +11,14 @@ php tests/delivery-test.php   # no WordPress needed; stubs the WP functions it u
 bash tests/integration/run.sh # real WordPress; needs an empty MySQL DB, wp-cli, jq (see the script header)
 ./build.sh                    # writes dist/WebHookARM-<version>.zip
 
-# Psalm gates merges but the project has no Composer manifest. Install it
-# outside the repo and point it at the config:
-psalm -c psalm.xml --root=. --no-cache
+# Checksum-verified Psalm 7.51.0, using PHP 8.6 in CI.
+./scripts/psalm --no-cache
 ```
 
 CI additionally enforces two exact-string metadata matches, and fails the build on either:
 
 - `Version:` in `webhookarm.php` == `Stable tag:` in `readme.txt`
-- `Tested up to:` in `webhookarm.php` == `Tested up to:` in `readme.txt`
+- Keep `Tested up to:` in `readme.txt` only and synchronize the README badge.
 
 Keep `README.md` in sync with behavior changes too; it is the GitHub-facing copy of
 `readme.txt`.
@@ -39,7 +38,7 @@ non-autoloaded `bono_arm_webhook_delivery_<uuid>` option and schedules one cron 
 `bono_arm_webhook_process_delivery` sends it and retries at 60/300/900 seconds, giving
 up after 4 attempts or a non-retryable 4xx. A 2xx whose body is `Request rejected`
 counts as a 4xx and `Retry later` as a 503, because Apps Script cannot set a status.
-Versions before 2.1 queued in transients; `bono_arm_webhook_get_delivery()` migrates them.
+Require a matching wp_hash of the URL for queued jobs and resends. Legacy jobs without it cannot be sent. Preserve Retry-After deadlines and verify pending cron events before treating a scheduling refusal as a duplicate.
 A permanent failure moves the payload to `bono_arm_webhook_failed_<uuid>` for 7 days;
 "Resend failed deliveries" re-queues it under the same delivery id.
 
@@ -75,7 +74,7 @@ A permanent failure moves the payload to `bono_arm_webhook_failed_<uuid>` for 7 
   WordPress call at file load time breaks the test run until a stub is added.
 - `build.sh` derives the zip name from `basename $PWD`, so the checkout directory must
   stay `WebHookARM`. New top-level directories need an rsync `--exclude` or they ship.
-- Psalm runs in CI only. `.claude/settings.json` is gitignored, so any local hook is
+- Local and CI Psalm checks use the same pinned wrapper. `.claude/settings.json` is gitignored, so any local hook is
   per-machine; never assume a clean local run means a clean CI run.
 
 ## Release

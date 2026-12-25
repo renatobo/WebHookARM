@@ -216,9 +216,10 @@ done
 
 PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8080 -t "$WP_DIR" >"$WORK/wp-server.log" 2>&1 &
 SERVER_PIDS+=($!)
-MOCK_LOG="$LOG" php -S 127.0.0.1:8081 "$HERE/mock-receiver.php" >"$WORK/receiver.log" 2>&1 &
+cp "$HERE/mock-receiver.php" "$HERE/tls-echo.php" "$WORK/"
+php -S 127.0.0.1:8081 "$WORK/mock-receiver.php" >"$WORK/receiver.log" 2>&1 &
 SERVER_PIDS+=($!)
-MOCK_LOG="$LOG" php "$HERE/tls-echo.php" "$WORK/cert.pem" "$WORK/key.pem" >"$WORK/echo.log" 2>&1 &
+php "$WORK/tls-echo.php" "$WORK/cert.pem" "$WORK/key.pem" >"$WORK/echo.log" 2>&1 &
 SERVER_PIDS+=($!)
 wait_for "$SITE/wp-login.php"
 wait_for "http://127.0.0.1:8081/"
@@ -339,11 +340,14 @@ assert_eq "$(count_queued failed)" "2" "both permanent failures are kept"
 assert_contains "$(settings_page)" "Resend failed deliveries" "the status card offers to resend kept failures"
 set_url "http://127.0.0.1:8081/hook"
 : > "$LOG"
-assert_contains "$(resend_failed)" "webhookarm_resent=2" "Resend failed deliveries queues both again"
-assert_eq "$(count_queued failed)" "0" "resent failures are no longer kept"
+assert_contains "$(resend_failed)" "webhookarm_resent=0" "resend refuses a changed destination"
+assert_eq "$(count_queued failed)" "2" "unmatched failures remain available"
+set_url "http://127.0.0.1:8081/reject"
+assert_contains "$(resend_failed)" "webhookarm_resent=1" "only the original receiver is eligible"
 run_cron
-assert_eq "$(count_requests receiver)" "2" "both resent deliveries reach the fixed receiver"
-assert_eq "$(last_outcome)" "succeeded 200" "the resent deliveries succeed"
+assert_eq "$(count_requests receiver)" "1" "one resend reached the original receiver"
+assert_eq "$(last_outcome)" "failed 403" "the original receiver still rejects the payload"
+$WP eval 'foreach (bono_arm_webhook_get_failed_delivery_ids() as $id) { delete_option(BONO_ARM_WEBHOOK_FAILED_PREFIX . $id); }'
 
 # --- Kept failures are erased with their user; resend needs a destination ---
 
@@ -373,7 +377,7 @@ assert_eq "$(stats_state)" "kept" "the daily cleanup keeps the delivery stats"
 # Drop the pending retry so it can't fire during the next steps if the run is slow.
 $WP cron event unschedule bono_arm_webhook_process_delivery >/dev/null 2>&1 || true
 
-# --- Upgrade from 2.0.x: a delivery queued as a transient is still sent -----
+# --- Upgrade from 2.0.x: unbound deliveries are discarded -----
 
 set_url "http://127.0.0.1:8081/hook"
 : > "$LOG"
@@ -383,7 +387,7 @@ $WP eval '
     wp_schedule_single_event(time(), "bono_arm_webhook_process_delivery", array($id));
 '
 run_cron
-assert_eq "$(jq -r '.body' <<<"$(last_request receiver)")" '{"legacy":true}' "a delivery queued by 2.0.x as a transient is sent"
+assert_eq "$(count_requests receiver)" "0" "legacy data is not forwarded"
 assert_eq "$(count_options _transient_bono_arm_webhook_delivery_)" "0" "the legacy transient is removed"
 
 # --- Deactivation purges the queue but keeps settings ----------------------

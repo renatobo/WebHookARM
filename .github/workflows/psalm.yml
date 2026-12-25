@@ -30,10 +30,8 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
-          php-version: '8.2'
-          # Pinned so a new Psalm release cannot change the gate unannounced.
-          tools: psalm:6.17.1
+          php-version: '8.6'
           coverage: none
 
-      - name: Run Psalm
-        run: psalm --output-format=github --no-cache --stats
+      - name: Run Psalm 7.51.0
+        run: ./scripts/psalm --output-format=github --no-cache --stats

@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Security fixes are provided only for the latest released major/minor line of **WebHookARM**. The repository currently targets the **2.1.x** release line.
+Security fixes are provided only for the latest released major/minor line of **WebHookARM**. The repository currently targets the **2.2.x** release line.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 2.1.x   | :white_check_mark: |
-| < 2.1   | :x:                |
+| 2.2.x   | :white_check_mark: |
+| < 2.2   | :x:                |
 
 If you are running an older fork or a modified copy, update to the latest release on `main` before reporting.
 

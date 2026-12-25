@@ -44,6 +44,7 @@ function bono_arm_webhook_queue_profile_update($user_id, $form_data) {
         $option_key,
         array(
             'attempt' => 0,
+            'destination' => wp_hash($webhook_url),
             'body' => $body,
             'created_at' => time(),
         ),
@@ -56,11 +57,8 @@ function bono_arm_webhook_queue_profile_update($user_id, $form_data) {
         return;
     }
 
-    $scheduled = wp_schedule_single_event(time(), BONO_ARM_WEBHOOK_DELIVERY_HOOK, array($delivery_id), true);
-
-    if (is_wp_error($scheduled)) {
-        delete_option($option_key);
-        bono_arm_webhook_log('Delivery could not be scheduled: ' . $scheduled->get_error_message());
+    if (!bono_arm_webhook_schedule_delivery($delivery_id, time())) {
+        bono_arm_webhook_finish_failure($delivery_id, get_option($option_key), 0, 0);
         return;
     }
 
@@ -237,17 +235,7 @@ function bono_arm_webhook_process_delivery($delivery_id) {
         return;
     }
 
-    $delivery = bono_arm_webhook_get_delivery($delivery_id);
-
-    if (null === $delivery) {
-        return;
-    }
-
-    $option_key = BONO_ARM_WEBHOOK_DELIVERY_PREFIX . $delivery_id;
-
-    if (isset($delivery['created_at']) && (int) $delivery['created_at'] < time() - DAY_IN_SECONDS) {
-        delete_option($option_key);
-        bono_arm_webhook_log(sprintf('Delivery %s expired before it could be sent.', $delivery_id));
+    if (null === bono_arm_webhook_get_delivery($delivery_id)) {
         return;
     }
 
@@ -257,10 +245,69 @@ function bono_arm_webhook_process_delivery($delivery_id) {
     }
 
     try {
+        // Read again under the lock: a runner that held it a moment ago may have
+        // finished this delivery, and its row must not be sent a second time.
+        $delivery = bono_arm_webhook_get_delivery($delivery_id);
+
+        if (null === $delivery) {
+            return;
+        }
+
+        if (isset($delivery['created_at']) && (int) $delivery['created_at'] < time() - DAY_IN_SECONDS) {
+            bono_arm_webhook_log(sprintf('Delivery %s expired before it could be sent.', $delivery_id));
+            bono_arm_webhook_finish_failure($delivery_id, $delivery, 0, (int) $delivery['attempt']);
+            return;
+        }
+
         bono_arm_webhook_attempt_delivery($delivery_id, $delivery);
     } finally {
         bono_arm_webhook_release_lock($delivery_id);
     }
+}
+
+function bono_arm_webhook_schedule_delivery($delivery_id, $timestamp) {
+    $args = array($delivery_id);
+    $scheduled = wp_schedule_single_event($timestamp, BONO_ARM_WEBHOOK_DELIVERY_HOOK, $args, true);
+    if (true === $scheduled || false !== wp_next_scheduled(BONO_ARM_WEBHOOK_DELIVERY_HOOK, $args)) {
+        return true;
+    }
+
+    bono_arm_webhook_log(sprintf('Delivery %s could not be scheduled.', $delivery_id));
+    return false;
+}
+
+function bono_arm_webhook_matches_destination($delivery, $url) {
+    return '' !== $url && isset($delivery['destination']) && is_string($delivery['destination'])
+        && hash_equals(wp_hash($url), $delivery['destination']);
+}
+
+/** Return a delay in seconds. Ignore invalid headers and past dates. */
+function bono_arm_webhook_retry_after($response) {
+    if (is_wp_error($response)) {
+        return 0;
+    }
+    $header = wp_remote_retrieve_header($response, 'retry-after');
+    $value = is_scalar($header) ? trim((string) $header) : '';
+    if ('' === $value || strlen($value) > 64 || false !== strpos($value, chr(0))) {
+        return 0;
+    }
+    if (preg_match('/^[0-9]+$/D', $value)) {
+        return (int) $value;
+    }
+
+    $format = 'D, d M Y H:i:s \G\M\T';
+    $date = DateTimeImmutable::createFromFormat($format, $value, new DateTimeZone('UTC'));
+    return $date && $date->format($format) === $value ? max(0, $date->getTimestamp() - time()) : 0;
+}
+
+function bono_arm_webhook_finish_failure($delivery_id, $delivery, $status, $attempt) {
+    if (is_array($delivery) && isset($delivery['body'], $delivery['destination'])) {
+        bono_arm_webhook_keep_failed_delivery($delivery_id, $delivery, $status, $attempt);
+    }
+    delete_option(BONO_ARM_WEBHOOK_DELIVERY_PREFIX . $delivery_id);
+    bono_arm_webhook_record_outcome($delivery_id, 'failed', $status, $attempt);
+    bono_arm_webhook_log(sprintf('Delivery %s failed after %d attempt(s), HTTP %d.', $delivery_id, $attempt, $status));
+    do_action('bono_arm_webhook_delivery_failed', $delivery_id, $status, $attempt);
 }
 
 /**
@@ -271,7 +318,28 @@ function bono_arm_webhook_process_delivery($delivery_id) {
  */
 function bono_arm_webhook_attempt_delivery($delivery_id, $delivery) {
     $option_key = BONO_ARM_WEBHOOK_DELIVERY_PREFIX . $delivery_id;
-    $response = bono_arm_webhook_send_request((string) $delivery['body'], $delivery_id);
+    $url = bono_arm_webhook_get_webhook_url();
+    if (!bono_arm_webhook_matches_destination($delivery, $url)) {
+        bono_arm_webhook_log('Delivery stopped because its destination could not be verified.');
+        bono_arm_webhook_finish_failure($delivery_id, $delivery, 0, (int) $delivery['attempt']);
+        return;
+    }
+
+    // An empty key would still produce a signature, and the receiver would reject it.
+    if ('' === bono_arm_webhook_get_secret()) {
+        bono_arm_webhook_log(sprintf('Delivery %s stopped because no secret key is saved.', $delivery_id));
+        bono_arm_webhook_finish_failure($delivery_id, $delivery, 0, (int) $delivery['attempt']);
+        return;
+    }
+
+    // A duplicate cron entry might wake before the receiver's deadline.
+    if (($delivery['not_before'] ?? 0) > time()) {
+        if (!bono_arm_webhook_schedule_delivery($delivery_id, $delivery['not_before'])) {
+            bono_arm_webhook_finish_failure($delivery_id, $delivery, 0, (int) $delivery['attempt']);
+        }
+        return;
+    }
+    $response = bono_arm_webhook_send_request((string) $delivery['body'], $delivery_id, $url);
     $status = bono_arm_webhook_effective_status($response);
     $attempt = (int) $delivery['attempt'] + 1;
 
@@ -291,41 +359,27 @@ function bono_arm_webhook_attempt_delivery($delivery_id, $delivery) {
         return;
     }
 
+    $now = time();
+    $receiver_delay = bono_arm_webhook_retry_after($response);
+    $delivery['not_before'] = $now + min($receiver_delay, BONO_ARM_WEBHOOK_FAILED_TTL);
     if ($attempt >= 4 || ($status >= 400 && $status < 500 && 408 !== $status && 429 !== $status)) {
-        bono_arm_webhook_keep_failed_delivery($delivery_id, $delivery, $status, $attempt);
-        delete_option($option_key);
-        bono_arm_webhook_record_outcome($delivery_id, 'failed', $status, $attempt);
-        bono_arm_webhook_log(sprintf('Delivery %s permanently failed after %d attempt(s), HTTP %d.', $delivery_id, $attempt, $status));
-
-        /**
-         * Fires after a delivery is abandoned.
-         *
-         * @param string $delivery_id Delivery UUID.
-         * @param int    $status      Effective HTTP status, 0 for a transport error.
-         * @param int    $attempt     Number of attempts made.
-         */
-        do_action('bono_arm_webhook_delivery_failed', $delivery_id, $status, $attempt);
-        return;
-    }
-
-    $delivery['attempt'] = $attempt;
-
-    if (!update_option($option_key, $delivery, false)) {
-        bono_arm_webhook_log(sprintf('Delivery %s retry state could not be persisted.', $delivery_id));
+        bono_arm_webhook_finish_failure($delivery_id, $delivery, $status, $attempt);
         return;
     }
 
     $delays = array(60, 300, 900);
-    $delay = $delays[max(0, min($attempt - 1, count($delays) - 1))];
-    $scheduled = wp_schedule_single_event(
-        time() + $delay,
-        BONO_ARM_WEBHOOK_DELIVERY_HOOK,
-        array($delivery_id),
-        true
-    );
+    $delay = max($delays[$attempt - 1], $receiver_delay);
+    $expires = (int) ($delivery['created_at'] ?? $now) + DAY_IN_SECONDS;
+    if ($delay >= $expires - $now) {
+        bono_arm_webhook_finish_failure($delivery_id, $delivery, $status, $attempt);
+        return;
+    }
 
-    if (is_wp_error($scheduled)) {
-        bono_arm_webhook_log(sprintf('Delivery %s retry could not be scheduled: %s', $delivery_id, $scheduled->get_error_message()));
+    $delivery['attempt'] = $attempt;
+    $delivery['not_before'] = $now + $delay;
+    if (!update_option($option_key, $delivery, false)
+        || !bono_arm_webhook_schedule_delivery($delivery_id, $delivery['not_before'])) {
+        bono_arm_webhook_finish_failure($delivery_id, $delivery, $status, $attempt);
         return;
     }
 
@@ -359,9 +413,11 @@ function bono_arm_webhook_keep_failed_delivery($delivery_id, $delivery, $status,
     update_option(
         BONO_ARM_WEBHOOK_FAILED_PREFIX . $delivery_id,
         array(
+            'destination' => $delivery['destination'],
             'body' => (string) $delivery['body'],
             'status' => $status,
             'attempt' => $attempt,
+            'not_before' => $delivery['not_before'] ?? 0,
             'failed_at' => time(),
         ),
         false
@@ -425,6 +481,27 @@ function bono_arm_webhook_get_failed_delivery_ids() {
 }
 
 /**
+ * Count the kept failed deliveries that belong to the configured webhook URL.
+ *
+ * The rest were kept for another URL, or by a version that recorded no destination.
+ * They can never be resent and are removed when they expire.
+ *
+ * @return int
+ */
+function bono_arm_webhook_count_resendable_failed_deliveries() {
+    $url = bono_arm_webhook_get_webhook_url();
+    $count = 0;
+
+    foreach (bono_arm_webhook_get_failed_delivery_ids() as $delivery_id) {
+        if (bono_arm_webhook_matches_destination(get_option(BONO_ARM_WEBHOOK_FAILED_PREFIX . $delivery_id), $url)) {
+            $count++;
+        }
+    }
+
+    return $count;
+}
+
+/**
  * Queue kept failed deliveries again under their original delivery ids.
  *
  * Reusing the id lets a receiver that did store the first attempt recognise
@@ -437,7 +514,11 @@ function bono_arm_webhook_get_failed_delivery_ids() {
 function bono_arm_webhook_resend_failed_deliveries($limit = 50) {
     $queued = 0;
 
-    foreach (array_slice(bono_arm_webhook_get_failed_delivery_ids(), 0, max(1, (int) $limit)) as $delivery_id) {
+    $url = bono_arm_webhook_get_webhook_url();
+    foreach (bono_arm_webhook_get_failed_delivery_ids() as $delivery_id) {
+        if ($queued >= max(1, (int) $limit)) {
+            break;
+        }
         $failed_key = BONO_ARM_WEBHOOK_FAILED_PREFIX . $delivery_id;
         $queue_key = BONO_ARM_WEBHOOK_DELIVERY_PREFIX . $delivery_id;
         $failed = get_option($failed_key);
@@ -447,19 +528,20 @@ function bono_arm_webhook_resend_failed_deliveries($limit = 50) {
             continue;
         }
 
-        if (!add_option($queue_key, array('attempt' => 0, 'body' => (string) $failed['body'], 'created_at' => time()), '', false)) {
+        if (!bono_arm_webhook_matches_destination($failed, $url) || ($failed['not_before'] ?? 0) > time()) {
+            continue;
+        }
+
+        if (!add_option($queue_key, array('destination' => $failed['destination'], 'attempt' => 0, 'body' => (string) $failed['body'], 'created_at' => time()), '', false)) {
             continue;
         }
 
         // Remove the kept copy before scheduling, so a resend that fails again
         // is re-kept by the delivery itself and not deleted afterwards.
         delete_option($failed_key);
-        $scheduled = wp_schedule_single_event(time(), BONO_ARM_WEBHOOK_DELIVERY_HOOK, array($delivery_id), true);
-
-        if (is_wp_error($scheduled)) {
+        if (!bono_arm_webhook_schedule_delivery($delivery_id, time())) {
             delete_option($queue_key);
             add_option($failed_key, $failed, '', false);
-            bono_arm_webhook_log(sprintf('Failed delivery %s could not be queued again: %s', $delivery_id, $scheduled->get_error_message()));
             continue;
         }
 
@@ -558,13 +640,14 @@ function bono_arm_webhook_record_outcome($delivery_id, $outcome, $status, $attem
  *
  * @param string $body        JSON request body.
  * @param string $delivery_id Delivery UUID.
+ * @param string|null $webhook_url Verified destination for a queued request.
  * @return array|WP_Error
  */
-function bono_arm_webhook_send_request($body, $delivery_id) {
+function bono_arm_webhook_send_request($body, $delivery_id, $webhook_url = null) {
     $timestamp = (string) time();
     $secret = bono_arm_webhook_get_secret();
     $signature = bono_arm_webhook_sign($delivery_id, $timestamp, $body, $secret);
-    $webhook_url = bono_arm_webhook_get_webhook_url();
+    $webhook_url = $webhook_url ?? bono_arm_webhook_get_webhook_url();
     $request_url = add_query_arg(
         array(
             'action' => 'profile_update',
@@ -742,8 +825,19 @@ function bono_arm_webhook_cleanup_expired_deliveries() {
 
         $delivery = get_option($option_name);
 
-        if (!is_array($delivery) || !isset($delivery['created_at']) || (int) $delivery['created_at'] < time() - DAY_IN_SECONDS) {
+        if (!is_array($delivery) || !isset($delivery['created_at'])) {
             delete_option($option_name);
+            continue;
+        }
+
+        if ((int) $delivery['created_at'] < time() - DAY_IN_SECONDS) {
+            // Its cron event was lost. Keep the payload as a failure so it can be resent.
+            bono_arm_webhook_finish_failure(
+                substr($option_name, strlen(BONO_ARM_WEBHOOK_DELIVERY_PREFIX)),
+                $delivery,
+                0,
+                (int) ($delivery['attempt'] ?? 0)
+            );
         }
     }
 

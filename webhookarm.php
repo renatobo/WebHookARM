@@ -3,11 +3,10 @@
  * Plugin Name:       WebHookARM
  * Plugin URI:        https://github.com/renatobo/WebHookARM
  * Description:       Send ARMember profile updates to a secure JSON webhook for Google Apps Script, Make.com, or custom integrations.
- * Version:           2.2.0
- * Requires at least: 7.0
- * Requires PHP:      8.0
+ * Version:           2.3.0
+ * Requires at least: 7.2
+ * Requires PHP:      8.4
  * Requires Plugins:  armember-membership
- * Tested up to:      7.1.2
  * Author:            Renato Bonomini
  * Author URI:        https://github.com/renatobo
  * License:           GPLv2 or later
@@ -26,7 +25,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('BONO_ARM_WEBHOOK_VERSION', '2.2.0');
+define('BONO_ARM_WEBHOOK_VERSION', '2.3.0');
 define('BONO_ARM_WEBHOOK_FILE', __FILE__);
 define('BONO_ARM_WEBHOOK_OPTION_ENABLE', 'bono_arm_webhook_profileupdates_enable');
 define('BONO_ARM_WEBHOOK_OPTION_URL', 'bono_arm_webhook_url');
@@ -44,7 +43,7 @@ define('BONO_ARM_WEBHOOK_FAILED_TTL', 7 * 86400);
 define('BONO_ARM_WEBHOOK_LOCK_TTL', 300);
 define('BONO_ARM_WEBHOOK_CLEANUP_HOOK', 'bono_arm_webhook_cleanup_deliveries');
 
-if (version_compare(PHP_VERSION, '8.0.0', '<')) {
+if (version_compare(PHP_VERSION, '8.4.0', '<')) {
     add_action('admin_notices', 'bono_arm_webhook_php_version_notice');
     return;
 }
@@ -74,7 +73,7 @@ function bono_arm_webhook_php_version_notice() {
     printf(
         '%s %s %s',
         '<strong>' . esc_html__('WebHookARM:', 'webhookarm') . '</strong>',
-        esc_html__('This plugin requires PHP 8.0 or higher.', 'webhookarm'),
+        esc_html__('This plugin requires PHP 8.4 or higher.', 'webhookarm'),
         sprintf(
             /* translators: %s: Current PHP version. */
             esc_html__('You are running PHP %s. Please upgrade PHP before activating this plugin.', 'webhookarm'),
@@ -212,7 +211,7 @@ function bono_arm_webhook_secret_from_constant() {
         return '';
     }
 
-    $value = constant('WEBHOOKARM_SECRET');
+    $value = WEBHOOKARM_SECRET;
 
     return is_string($value) ? trim($value) : '';
 }
