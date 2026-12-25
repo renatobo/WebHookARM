@@ -13,3 +13,4 @@ example.txt
 
 # Local codebase review output.
 /.review/
+/.tools/

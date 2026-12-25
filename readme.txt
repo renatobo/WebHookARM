@@ -1,10 +1,10 @@
 === WebHookARM ===
 Contributors: renatobonomini
 Tags: armember, webhook, google sheets, apps script, make, automation, profile update
-Requires at least: 7.0
-Tested up to: 7.1.2
-Requires PHP: 8.0
-Stable tag: 2.2.0
+Requires at least: 7.2
+Tested up to: 7.2
+Requires PHP: 8.4
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -106,7 +106,7 @@ No. URLs contain only a short-lived signature, timestamp, action, and delivery i
 
 = What happens to deliveries that fail? =
 
-Temporary failures are retried after 1, 5, and 15 minutes. Deliveries that fail permanently, for example because the receiver rejects the signature, are kept for 7 days, including their profile data. Once the receiver is fixed, click **Resend failed deliveries** on the Delivery status card; up to 50 are queued per click. They are sent again under their original delivery ids with their original payloads. A receiver that deduplicates by id skips any it already stored (the bundled Apps Script only remembers ids for 6 hours), and a resend can overwrite newer data at a receiver that updates records in place. Deactivating or deleting the plugin, or deleting the user, removes them.
+Retries wait at least 1, 5, and 15 minutes. A receiver can extend these delays. Jobs without an original URL fingerprint cannot be sent. Resends require the same URL and an elapsed retry delay. Deliveries that fail permanently, for example because the receiver rejects the signature, are kept for 7 days, including their profile data. Once the receiver is fixed, click **Resend failed deliveries** on the Delivery status card; up to 50 are queued per click. They are sent again under their original delivery ids with their original payloads. A receiver that deduplicates by id skips any it already stored (the bundled Apps Script only remembers ids for 6 hours), and a resend can overwrite newer data at a receiver that updates records in place. Deactivating or deleting the plugin, or deleting the user, removes them.
 
 = Can I send only some fields? =
 
@@ -125,6 +125,16 @@ Install the Git Updater plugin: https://github.com/afragen/git-updater
 See `SECURITY.md` in this repository: https://github.com/renatobo/WebHookARM
 
 == Changelog ==
+
+= 2.3.0 =
+* Requires WordPress 7.2 and PHP 8.4. Sites on older versions keep the previous release.
+* Verify the original webhook destination on every attempt and resend. Honor Retry-After and retain failed jobs when scheduling fails.
+* Stop queued deliveries while no secret key is saved, and keep them for resending, instead of signing them with an empty key.
+* Keep expired and orphaned deliveries as failed for 7 days instead of deleting them without a record.
+* Read a delivery again after taking its lock, so a row another runner just finished is not sent twice.
+* Show how many kept failures cannot be resent, and hide the Resend button when none can.
+* Declare WordPress 7.2 compatibility.
+* Add an explicit WordPress 7.2 integration target and keep the compatibility declaration in readme.txt.
 
 = 2.2.0 =
 * Permanently failed deliveries are now kept for 7 days instead of discarded. The Delivery status card shows how many are kept, and "Resend failed deliveries" sends them again, 50 per click, under their original delivery ids once the receiver is fixed. Deactivating the plugin (on every site for a network deactivation), deleting it, or deleting the user removes them.
@@ -190,6 +200,9 @@ See `SECURITY.md` in this repository: https://github.com/renatobo/WebHookARM
 * Initial public release.
 
 == Upgrade Notice ==
+
+= 2.3.0 =
+Declares WordPress 7.2 compatibility. Deliveries still queued by an earlier version are discarded on their first run, and failures kept by 2.2.0 can no longer be resent, because neither records its destination. Update when nothing is pending. Requires WordPress 7.2 and PHP 8.4.
 
 = 2.2.0 =
 Failed deliveries can now be resent after fixing the receiver, and you can limit which fields are sent. No receiver changes needed.

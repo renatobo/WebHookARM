@@ -10,7 +10,7 @@
 $path = (string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 
 file_put_contents(
-    (string) getenv('MOCK_LOG'),
+    __DIR__ . '/requests.jsonl',
     json_encode(
         array(
             'server' => 'receiver',
@@ -26,7 +26,7 @@ file_put_contents(
 );
 
 if (preg_match('#^/macros/s/([a-z]+)/exec$#', $path, $match)) {
-    header('Location: https://script.googleusercontent.com:8443/macros/echo?reply=' . $match[1], true, 302);
+    header('Location: https://script.googleusercontent.com:8443/macros/echo?reply=' . rawurlencode($match[1]), true, 302);
     exit;
 }
 

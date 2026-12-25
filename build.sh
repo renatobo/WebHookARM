@@ -42,6 +42,9 @@ mkdir -p "$PACKAGE_DIR"
 
 rsync -a \
   --exclude '.git' \
+  --exclude '.review/' \
+  --exclude '.tools/' \
+  --exclude '/scripts/' \
   --exclude '.github/' \
   --exclude '.agents/' \
   --exclude '.claude/' \
@@ -50,6 +53,7 @@ rsync -a \
   --exclude '.DS_Store' \
   --exclude '/dist' \
   --exclude '/dist/**' \
+  --exclude '/release-notes/' \
   --exclude '*.zip' \
   --exclude '.gitignore' \
   --include '/README.md' \

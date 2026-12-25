@@ -23,3 +23,7 @@ Tags and publication happen in one workflow, avoiding the `GITHUB_TOKEN` tag-eve
 Release configuration is `.github/release.json`; guard code is `.github/scripts/release.py`; tests run with `python3 -B -m unittest discover -s .github/tests -v`. Package locally with `bash build.sh`, then run `python3 -B .github/scripts/release.py package`. Release ZIPs exclude this tooling and agent guides. Do not hand-edit the upload/download handoff to rebuild a different artifact in the publishing job.
 
 For workflow-only maintenance, keep the plugin version unchanged and omit the `release` label. Merge setup/automation PRs unlabelled; the next labelled version PR uses the new flow.
+
+## Admin entry
+
+Open Settings → ARMember WebHook or use the Plugins-row Settings link. Run the existing WordPress integration workflow for the 7.2 target.

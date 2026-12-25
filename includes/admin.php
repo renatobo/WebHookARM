@@ -448,7 +448,7 @@ function bono_arm_webhook_render_resend_notice() {
                 $queued
             ) . ($remaining > 0 ? ' ' . sprintf(
                 /* translators: %d: Number of failed deliveries still kept. */
-                _n('%d more is still kept; resend again to queue the next batch.', '%d more are still kept; resend again to queue the next batch.', $remaining, 'webhookarm'),
+                _n('%d remains stored. Check the original URL and retry delay.', '%d remain stored. Check the original URLs and retry delays.', $remaining, 'webhookarm'),
                 $remaining
             ) : '')
         )
@@ -577,6 +577,7 @@ function bono_arm_webhook_settings_page() {
     $has_stored_secret = '' !== bono_arm_webhook_get_stored_secret();
     $premium_active = bono_arm_webhook_premium_armember_active();
     $failed_count = count(bono_arm_webhook_get_failed_delivery_ids());
+    $resendable_count = $failed_count > 0 ? bono_arm_webhook_count_resendable_failed_deliveries() : 0;
     $field_allowlist = implode("\n", bono_arm_webhook_get_field_allowlist());
     $project_url = 'https://github.com/renatobo/WebHookARM';
     $author_url = 'https://github.com/renatobo';

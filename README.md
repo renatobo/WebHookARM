@@ -2,8 +2,8 @@
 
 [![WordPress](https://img.shields.io/badge/WordPress-Plugin-21759B?logo=wordpress&logoColor=white)](https://wordpress.org/)
 [![ARMember](https://img.shields.io/badge/ARMember-Required-ff6f00)](https://www.armemberplugin.com/)
-[![PHP](https://img.shields.io/badge/PHP-%3E%3D%208.0-777bb4?logo=php&logoColor=white)](https://www.php.net/)
-[![WP Tested](https://img.shields.io/badge/WP%20Tested-7.1.2-21759B)](https://wordpress.org/)
+[![PHP](https://img.shields.io/badge/PHP-%3E%3D%208.4-777bb4?logo=php&logoColor=white)](https://www.php.net/)
+[![Tested up to](https://img.shields.io/badge/Tested%20up%20to-7.2-21759B?logo=wordpress&logoColor=white)](https://wordpress.org/)
 [![License: GPL v2 or later](https://img.shields.io/badge/License-GPL%20v2%20or%20later-blue.svg)](https://www.gnu.org/licenses/gpl-2.0.html)
 
 Send ARMember profile updates to a secure JSON webhook for Google Apps Script, Make.com, or custom integrations.
@@ -24,8 +24,8 @@ Send ARMember profile updates to a secure JSON webhook for Google Apps Script, M
 
 ## Requirements
 
-- WordPress 7.0+
-- PHP 8.0+
+- WordPress 7.2+
+- PHP 8.4+
 - ARMember premium installed and active. It runs on top of the free ARMember Lite (`armember-membership`), which is also required. Lite alone never sends profile updates, and the settings page warns when premium is missing.
 - A webhook endpoint URL (Google Apps Script, Make.com, or custom API)
 
@@ -95,7 +95,13 @@ WebHookARM sends a `POST` request with:
 
 ARMember form fields are included in the same payload when available.
 
-Credential-like keys (passwords, tokens, nonces, authentication secrets, payment-card fields, SSNs, IBANs, API and private keys, and security answers) are removed recursively before queueing. Queued payloads expire after one day; successful and permanently failed deliveries are removed immediately.
+Credential-like keys (passwords, tokens, nonces, authentication secrets, payment-card fields, SSNs, IBANs, API and private keys, and security answers) are removed recursively before queueing. Queued payloads expire after one day. A successful delivery is removed immediately. A permanently failed or expired delivery is kept for 7 days so it can be resent.
+
+Delivery requires the original URL, verified by a keyed fingerprint. Changing the URL or rotating WordPress salts prevents delivery. Jobs without a fingerprint are discarded on processing, which includes anything still queued by 2.2.0 or earlier at the time of the update. Manual resends skip unmatched records and respect receiver deadlines; the Delivery status card says how many kept failures cannot be resent.
+
+Nothing is sent while no secret key is saved. Pending deliveries are kept as failed and can be resent once a secret is saved.
+
+A valid HTTP `Retry-After` in seconds or GMT date format can extend the backoff. If the delay reaches the 24-hour queue lifetime or scheduling fails without another pending event, the job enters the failed-delivery workflow.
 
 Delivery uses WP-Cron with retry delays of 1, 5, and 15 minutes for transient failures. Sites that disable WordPress's request-driven cron must invoke `wp-cron.php` from a system scheduler.
 
@@ -192,3 +198,7 @@ Yes. Any endpoint that accepts authenticated JSON `POST` requests is supported.
 ## License
 
 GPLv2 or later. See [LICENSE](LICENSE).
+
+## WordPress 7.2 compatibility
+
+Admin entry and queue checks passed with intercepted HTTP. Automatic profile notifications require premium ARMember. The queue checks did not exercise a live profile save. See [compatibility status and findings](COMPATIBILITY.md).

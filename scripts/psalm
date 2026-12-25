@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+version=7.51.0
+sha256=47206e54edf121eb738b1dab2721556cb212513347c7b8c8123348e4559a414f
+dir="$root/.tools/psalm"
+phar="$dir/psalm-$version.phar"
+mkdir -p "$dir"
+
+verify() {
+    printf '%s  %s\n' "$sha256" "$1" | shasum -a 256 -c - >/dev/null
+}
+
+if [[ ! -f "$phar" ]] || ! verify "$phar"; then
+    tmp="$(mktemp "$dir/download.XXXXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    curl -fsSL "https://github.com/vimeo/psalm/releases/download/$version/psalm.phar" -o "$tmp"
+    verify "$tmp" || { echo "Psalm $version checksum mismatch" >&2; exit 1; }
+    mv "$tmp" "$phar"
+fi
+
+cd "$root"
+exec php "$phar" --config="$root/psalm.xml" "$@"
